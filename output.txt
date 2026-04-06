@@ -1,0 +1,14 @@
+Status: OPTIMAL
+
+SlotID   | Room 101                                 | Room 102                                
+----------------------------------------------------------------------------------------------
+0        | FREE                                     | Linear Algebra (CS-A) - Prof. Jones     
+1        | FREE                                     | Linear Algebra (CS-A) - Prof. Jones     
+2        | Linear Algebra (CS-A) - Prof. Jones      | Discrete Math (CS-B) - Dr. Smith        
+3        | Discrete Math (CS-B) - Dr. Smith         | FREE                                    
+4        | Data Structures (CS-A) - Dr. Smith       | Calculus I (CS-B) - Prof. Jones         
+5        | Data Structures (CS-A) - Dr. Smith       | Calculus I (CS-B) - Prof. Jones         
+6        | Calculus I (CS-B) - Prof. Jones          | Data Structures (CS-A) - Dr. Smith      
+7        | Data Structures (CS-A) - Dr. Smith       | FREE                                    
+8        | FREE                                     | FREE                                    
+9        | FREE                                     | FREE                                    
