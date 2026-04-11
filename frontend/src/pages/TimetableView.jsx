@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, Search, SlidersHorizontal, RefreshCw } from "lucide-react";
+import { Plus, Trash2, Search, SlidersHorizontal, RefreshCw, Download } from "lucide-react";
 import api from "../lib/api";
 import toast from "react-hot-toast";
+import jsPDF from "jspdf";
+import "jspdf-autotable";
 import CalendarGrid from "../components/CalendarGrid";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+const PDF_SUBJECT_COLORS = [
+  [96, 165, 250],   // blue
+  [167, 139, 250],  // violet
+  [52, 211, 153],   // emerald
+  [251, 191, 36],   // amber
+  [251, 113, 133],  // rose
+  [56, 189, 248],   // sky
+  [163, 230, 53],   // lime
+  [244, 114, 182],  // pink
+];
 const ROOM_TYPES = ["lecture", "lab", "seminar"];
 const OPTIONS_STORAGE_KEY = "timetable_generation_options_v1";
 
@@ -180,6 +193,153 @@ export default function TimetableView() {
     }
   };
 
+  const downloadPDF = () => {
+    if (!filteredSlots.length) {
+      toast.error("No timetable data to download");
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const pageWidth = doc.internal.pageSize.getWidth();
+
+    // ── Color map for subjects ──
+    const subjectColorMap = {};
+    let colorIdx = 0;
+    filteredSlots.forEach((s) => {
+      if (!subjectColorMap[s.subject_code]) {
+        subjectColorMap[s.subject_code] = PDF_SUBJECT_COLORS[colorIdx % PDF_SUBJECT_COLORS.length];
+        colorIdx++;
+      }
+    });
+
+    // ── Header ──
+    doc.setFillColor(30, 41, 59);
+    doc.rect(0, 0, pageWidth, 28, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.setFont("helvetica", "bold");
+    doc.text("Timetable Schedule", 14, 14);
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Semester: ${semester}`, 14, 22);
+    doc.text(`Generated: ${new Date().toLocaleDateString("en-IN", { year: "numeric", month: "long", day: "numeric" })}`, pageWidth - 14, 22, { align: "right" });
+
+    // ── Active filters line ──
+    const activeFilters = [];
+    if (filters.teacher) activeFilters.push(`Teacher: ${filters.teacher}`);
+    if (filters.studentGroup) activeFilters.push(`Group: ${filters.studentGroup}`);
+    if (filters.department) activeFilters.push(`Dept: ${filters.department}`);
+    if (filters.classroom) activeFilters.push(`Room: ${filters.classroom}`);
+    if (filters.days.length) activeFilters.push(`Days: ${filters.days.map(d => d.slice(0, 3)).join(", ")}`);
+
+    let startY = 34;
+    if (activeFilters.length) {
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Filters: ${activeFilters.join(" | ")}`, 14, startY);
+      startY += 6;
+    }
+
+    // ── Build table data ──
+    const usedDays = [...new Set(filteredSlots.map((s) => s.day_of_week).filter(Boolean))];
+    const orderedDays = DAYS.filter((d) => usedDays.includes(d));
+    const timeLabels = [...new Set(filteredSlots.map((s) => `${s.start_time?.slice(0, 5)} – ${s.end_time?.slice(0, 5)}`))].sort();
+
+    const grid = {};
+    orderedDays.forEach((d) => (grid[d] = {}));
+    filteredSlots.forEach((slot) => {
+      const timeLabel = `${slot.start_time?.slice(0, 5)} – ${slot.end_time?.slice(0, 5)}`;
+      const day = slot.day_of_week;
+      if (!grid[day]) return;
+      if (!grid[day][timeLabel]) grid[day][timeLabel] = [];
+      grid[day][timeLabel].push(slot);
+    });
+
+    const head = [["Time", ...orderedDays]];
+    const body = timeLabels.map((time) => [
+      time,
+      ...orderedDays.map((day) => {
+        const entries = grid[day]?.[time] || [];
+        return entries.map((e) => `${e.subject_code}\n${e.room_number} | ${e.student_group}`).join("\n---\n") || "";
+      }),
+    ]);
+
+    // ── Draw table ──
+    doc.autoTable({
+      head,
+      body,
+      startY,
+      theme: "grid",
+      styles: {
+        fontSize: 7.5,
+        cellPadding: 3,
+        lineColor: [203, 213, 225],
+        lineWidth: 0.3,
+        overflow: "linebreak",
+        valign: "middle",
+      },
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: 255,
+        fontStyle: "bold",
+        halign: "center",
+        fontSize: 8,
+      },
+      bodyStyles: {
+        halign: "center",
+      },
+      columnStyles: {
+        0: { halign: "left", fontStyle: "bold", cellWidth: 28 },
+      },
+      alternateRowStyles: {
+        fillColor: [241, 245, 249],
+      },
+      didParseCell: (data) => {
+        if (data.section === "body" && data.column.index > 0 && data.cell.raw) {
+          const firstCode = data.cell.raw.split("\n")[0];
+          const color = subjectColorMap[firstCode];
+          if (color) {
+            data.cell.styles.fillColor = [color[0], color[1], color[2], 0.2].map((v, i) =>
+              i < 3 ? Math.round(255 - (255 - v) * 0.25) : v
+            ).slice(0, 3);
+          }
+        }
+      },
+    });
+
+    // ── Subject legend footer ──
+    const legendY = doc.lastAutoTable.finalY + 8;
+    const codes = Object.keys(subjectColorMap);
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(71, 85, 105);
+    doc.text("Subject Legend:", 14, legendY);
+
+    let lx = 44;
+    const ly = legendY - 2;
+    codes.forEach((code) => {
+      const [r, g, b] = subjectColorMap[code];
+      doc.setFillColor(r, g, b);
+      doc.roundedRect(lx, ly, 4, 4, 1, 1, "F");
+      doc.setTextColor(30, 41, 59);
+      doc.text(code, lx + 6, legendY);
+      lx += doc.getTextWidth(code) + 12;
+      if (lx > pageWidth - 30) {
+        lx = 14;
+      }
+    });
+
+    // ── Footer ──
+    const bottomY = doc.internal.pageSize.getHeight() - 8;
+    doc.setFontSize(7);
+    doc.setTextColor(148, 163, 184);
+    doc.text("Smart Classroom & Timetable Scheduler", 14, bottomY);
+    doc.text(`Total entries: ${filteredSlots.length}`, pageWidth - 14, bottomY, { align: "right" });
+
+    doc.save(`timetable_${semester}_${new Date().toISOString().slice(0, 10)}.pdf`);
+    toast.success("PDF downloaded successfully!");
+  };
+
   const resetOptions = () => {
     setOptions(DEFAULT_OPTIONS);
     toast.success("Customization reset to defaults");
@@ -231,6 +391,14 @@ export default function TimetableView() {
           <button onClick={clearSchedule} className="btn-danger flex items-center justify-center gap-2 h-12 px-6 shadow-depth">
             <Trash2 size={16} strokeWidth={2.5} />
             <span className="tracking-wide font-bold">Clear</span>
+          </button>
+          <button
+            onClick={downloadPDF}
+            disabled={!filteredSlots.length}
+            className="btn-ghost flex items-center justify-center gap-2 h-12 px-6 shadow-depth border-emerald-400/50 text-emerald-700 hover:bg-emerald-50/60 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          >
+            <Download size={16} strokeWidth={2.5} />
+            <span className="tracking-wide font-bold">Download PDF</span>
           </button>
         </div>
       </div>
